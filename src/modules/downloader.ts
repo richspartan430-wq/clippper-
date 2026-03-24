@@ -1,6 +1,6 @@
 import { createLogger } from "../utils/logger";
 import { ensureDir } from "../utils/fs";
-import { join } from "path";
+import { join, basename, extname } from "path";
 import type { VideoMetadata } from "../pipeline/types";
 
 const log = createLogger("downloader");
@@ -87,5 +87,22 @@ export class Downloader {
 
     log.info(`Found ${urls.length} videos`);
     return urls;
+    }
+
+  /**
+   * Use a local video file instead of downloading via yt-dlp.
+   * Copies the file into the run's download directory and returns metadata.
+   */
+  async useLocalFile(videoPath: string, outputDir: string): Promise<VideoMetadata> {
+    ensureDir(outputDir);
+    const fileName = basename(videoPath);
+    const destPath = join(outputDir, fileName);
+    // Copy file
+    await Bun.write(destPath, await Bun.file(videoPath).arrayBuffer());
+    const videoId = fileName.replace(extname, '');
+    const title = fileName;
+    // Duration is 0 - clip filtering will skip endTime check for local files
+    return { videoId, title, duration: 0, uploadDate: '', filePath: destPath };
   }
 }
+

@@ -19,14 +19,18 @@ export interface SilenceRange {
 
 const FFMPEG_FULL_PATH = "/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg";
 const FFPROBE_FULL_PATH = "/opt/homebrew/opt/ffmpeg-full/bin/ffprobe";
+const FFMPEG_WIN_PATH = "C:\\ffmpeg\\bin\\ffmpeg.exe";
+const FFPROBE_WIN_PATH = "C:\\ffmpeg\\bin\\ffprobe.exe";
 
 function getFfmpegBin(): string {
   if (existsSync(FFMPEG_FULL_PATH)) return FFMPEG_FULL_PATH;
+  if (existsSync(FFMPEG_WIN_PATH)) return FFMPEG_WIN_PATH;
   return "ffmpeg";
 }
 
-function getFfprobeBin(): string {
+export function getFfprobeBin(): string {
   if (existsSync(FFPROBE_FULL_PATH)) return FFPROBE_FULL_PATH;
+  if (existsSync(FFPROBE_WIN_PATH)) return FFPROBE_WIN_PATH;
   return "ffprobe";
 }
 

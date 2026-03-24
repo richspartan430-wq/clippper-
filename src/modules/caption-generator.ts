@@ -6,6 +6,7 @@ import { renderMedia, selectComposition } from "@remotion/renderer";
 import { dirname, resolve, join } from "path";
 import type { Config } from "../config";
 import type { CaptionWord, CaptionGroup, CaptionOverlayProps } from "../remotion/types";
+import type { Transcript, TranscriptSegment } from "../pipeline/types";
 
 const log = createLogger("captions");
 const FPS = 30;
@@ -39,14 +40,23 @@ export class CaptionGenerator {
     return bundlePromise;
   }
 
-  async generate(desilencedClipPath: string, outputPath: string, config: Config): Promise<string> {
+  async generate(desilencedClipPath: string, outputPath: string, config: Config, transcript?: Transcript, clipStart?: number, clipEnd?: number): Promise<string> {
     const serveUrl = await this.ensureBundle();
     const clipDuration = await getVideoDuration(desilencedClipPath);
     const speed = config.clipSpeed;
 
     const workDir = dirname(outputPath);
-    const whisperWords = await this.whisperWordTimestamps(desilencedClipPath, config, workDir);
-    log.info(`Whisper extracted ${whisperWords.length} words`);
+
+    let whisperWords: WhisperWord[];
+    if (transcript && transcript.segments.length > 0) {
+      // Use SRT transcript to estimate word timestamps
+      whisperWords = this.estimateWordTimestamps(transcript.segments, clipDuration, clipStart ?? 0, clipEnd ?? clipDuration);
+      log.info(`Estimated ${whisperWords.length} words from SRT transcript`);
+    } else {
+      // Fall back to whisper-cli
+      whisperWords = await this.whisperWordTimestamps(desilencedClipPath, config, workDir);
+      log.info(`Whisper extracted ${whisperWords.length} words`);
+    }
 
     const scaled = whisperWords.map((w) => ({
       text: w.word,
@@ -160,6 +170,48 @@ export class CaptionGenerator {
             end: token.offsets.to / 1000,
           });
         }
+      }
+    }
+
+    return words;
+  }
+
+  /**
+   * Estimate word timestamps from SRT transcript segments.
+   * Divides each segment's duration equally among its words.
+   * Filters segments to only those within the clip's time range and
+   * adjusts timestamps to be relative to the clip start.
+   */
+  private estimateWordTimestamps(segments: TranscriptSegment[], _clipDuration: number, clipStart: number, clipEnd: number): WhisperWord[] {
+    const words: WhisperWord[] = [];
+
+    for (const segment of segments) {
+      const text = segment.text.trim();
+      if (!text) continue;
+
+      // Skip segments that don't overlap with the clip time range
+      if (segment.end < clipStart || segment.start > clipEnd) continue;
+
+      // Split by whitespace but keep punctuation attached
+      const wordTexts = text.split(/\s+/).filter(w => w.length > 0);
+      if (wordTexts.length === 0) continue;
+
+      // Clamp segment times to clip boundaries and make relative to clip start
+      const segmentStart = Math.max(segment.start, clipStart) - clipStart;
+      const segmentEnd = Math.min(segment.end, clipEnd) - clipStart;
+      const segmentDur = segmentEnd - segmentStart;
+
+      if (segmentDur <= 0) continue;
+
+      // Estimate time per word (equal distribution)
+      const timePerWord = segmentDur / wordTexts.length;
+
+      for (let i = 0; i < wordTexts.length; i++) {
+        words.push({
+          word: wordTexts[i],
+          start: segmentStart + i * timePerWord,
+          end: segmentStart + (i + 1) * timePerWord,
+        });
       }
     }
 

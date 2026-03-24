@@ -54,6 +54,44 @@ export class PipelineOrchestrator {
     this.clipIdentifier = new ClipIdentifier(config);
   }
 
+  /**
+   * Process a local video file. Optionally provide an SRT file.
+   */
+  async runLocal(videoPath: string, srtPath?: string): Promise<string> {
+    const run = this.checkpoint.createRun(videoPath, "local", "");
+    const dir = runDir(this.config.paths.data, run.id);
+    log.info(`Pipeline (local) started: ${run.id}`);
+    log.info(`Local video: ${videoPath}`);
+    try {
+      // Use downloader to copy local file
+      const metadata = await this.downloader.useLocalFile(videoPath, join(dir, "downloads"));
+      this.checkpoint.completeStage(run.id, PipelineStage.DOWNLOAD, [metadata.filePath], metadata);
+
+      let transcript;
+      if (srtPath) {
+        // Load provided SRT
+        transcript = await this.transcriber.loadSrt(srtPath, join(dir, "transcripts"));
+        this.checkpoint.completeStage(run.id, PipelineStage.TRANSCRIBE, [transcript.srtPath ?? ""], transcript);
+      } else {
+        transcript = await this.stageTranscribe(run.id, metadata, dir);
+      }
+
+      let clips = await this.stageIdentifyClips(run.id, transcript, metadata, dir);
+      if (this.config.maxClips > 0) {
+        clips = clips.slice(0, this.config.maxClips);
+        log.info(`Limiting to ${clips.length} clips (maxClips=${this.config.maxClips})`);
+      }
+      await this.processClips(run.id, clips, metadata, dir, transcript);
+      this.checkpoint.markRunComplete(run.id);
+      log.info(`Pipeline completed: ${run.id}`);
+    } catch (err) {
+      log.error(`Pipeline failed: ${err}`);
+      this.checkpoint.markRunFailed(run.id);
+      throw err;
+    }
+    return run.id;
+  }
+
   async run(videoUrl: string, _fromStage?: PipelineStage): Promise<string> {
     const videoId = this.extractVideoId(videoUrl);
     const run = this.checkpoint.createRun(videoUrl, videoId, "");
@@ -70,7 +108,7 @@ export class PipelineOrchestrator {
         clips = clips.slice(0, this.config.maxClips);
         log.info(`Limiting to ${clips.length} clips (maxClips=${this.config.maxClips})`);
       }
-      await this.processClips(run.id, clips, metadata, dir);
+      await this.processClips(run.id, clips, metadata, dir, transcript);
       this.checkpoint.markRunComplete(run.id);
       log.info(`Pipeline completed: ${run.id}`);
     } catch (err) {
@@ -127,7 +165,7 @@ export class PipelineOrchestrator {
         log.info("All clips already processed");
       } else {
         log.info(`Resuming ${remainingClips.length}/${clips.length} clips`);
-        await this.processClips(runId, remainingClips, metadata, dir);
+        await this.processClips(runId, remainingClips, metadata, dir, transcript);
       }
 
       this.checkpoint.markRunComplete(runId);
@@ -188,6 +226,7 @@ export class PipelineOrchestrator {
     clips: ClipCandidate[],
     metadata: VideoMetadata,
     dir: string,
+    transcript?: Transcript,
   ): Promise<void> {
     const semaphore = new Semaphore(this.config.maxParallelClips);
     const outputDir = join(this.config.paths.output, metadata.videoId);
@@ -202,7 +241,7 @@ export class PipelineOrchestrator {
         await semaphore.acquire();
         try {
           log.info(`[${index + 1}/${clips.length}] Processing: "${clip.title}"`);
-          await this.processOneClip(runId, clip, index, metadata, dir, outputDir);
+          await this.processOneClip(runId, clip, index, metadata, dir, outputDir, transcript);
           log.info(`[${index + 1}/${clips.length}] Completed: "${clip.title}"`);
         } finally {
           semaphore.release();
@@ -229,6 +268,7 @@ export class PipelineOrchestrator {
     metadata: VideoMetadata,
     dir: string,
     outputDir: string,
+    transcript?: Transcript,
   ): Promise<ClipArtifacts> {
     const artifacts: Partial<ClipArtifacts> = { clipId: clip.id };
     const progress = this.checkpoint.getClipProgress(runId, clip.id);
@@ -317,6 +357,9 @@ export class PipelineOrchestrator {
         artifacts.silenceRemovedPath,
         overlayPath,
         this.config,
+        transcript,
+        clip.startTime,
+        clip.endTime,
       );
 
       this.checkpoint.updateClipProgress(

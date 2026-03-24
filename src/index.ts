@@ -134,14 +134,23 @@ program
   });
 
 program
-  .command("clean")
-  .description("Clean intermediate artifacts for a run")
-  .argument("<run-id>", "Pipeline run ID")
-  .option("--all", "Remove all artifacts including final output")
-  .action(async (runId: string, opts: { all?: boolean }) => {
+  .command("local <video-path>")
+  .description("Process a local video file")
+  .option("--srt <srt-path>", "Provide a manual SRT file for subtitles")
+  .action(async (videoPath: string, opts: { srt?: string }) => {
     const config = loadConfig();
-    cleanRunArtifacts(config.paths.data, runId, !opts.all);
-    log.info(`Cleaned artifacts for run: ${runId}`);
+    const checkpoint = new CheckpointManager(config.paths.checkpointDb);
+    const orchestrator = new PipelineOrchestrator(config, checkpoint);
+    try {
+      const runId = await orchestrator.runLocal(videoPath, opts.srt);
+      log.info(`Done! Run ID: ${runId}`);
+      log.info(`Output: ./output/`);
+    } catch (err) {
+      log.error(`Pipeline failed: ${err}`);
+      process.exit(1);
+    } finally {
+      checkpoint.close();
+    }
   });
 
 function colorStatus(status: string): string {

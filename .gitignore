@@ -15,3 +15,6 @@ firebase-debug.log
 .firebase/
 *.log
 .DS_Store
+.claude/
+*.mp4
+*.srt

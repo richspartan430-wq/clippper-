@@ -1,10 +1,15 @@
 import { Database } from "bun:sqlite";
 import { PipelineStage, StageStatus, type PipelineRun, type StageResult } from "./types";
+import { ensureDir } from "../utils/fs";
+import { dirname } from "path";
 
 export class CheckpointManager {
   private db: Database;
 
   constructor(dbPath: string) {
+    // Ensure the directory for the database exists to avoid SQLITE_CANTOPEN errors
+    const dbDir = dirname(dbPath);
+    ensureDir(dbDir);
     this.db = new Database(dbPath, { create: true });
     this.db.exec("PRAGMA journal_mode = WAL");
     this.migrate();

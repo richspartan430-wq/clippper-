@@ -103,7 +103,9 @@ Return clips sorted by viralScore (highest first). Aim for 5-15 clips depending 
     const candidates: ClipCandidate[] = parsed.clips
       .filter((c) => {
         const duration = c.endTime - c.startTime;
-        if (duration < 15 || duration > 120 || c.startTime < 0 || c.endTime > metadata.duration) {
+        // Skip endTime check if duration is 0 (local files without ffprobe)
+        const endTimeCheck = metadata.duration > 0 ? c.endTime > metadata.duration : false;
+        if (duration < 15 || duration > 120 || c.startTime < 0 || endTimeCheck) {
           log.debug(
             `  Filtered out: "${c.title}" (dur=${duration.toFixed(0)}s, end=${c.endTime}, max=${metadata.duration})`,
           );

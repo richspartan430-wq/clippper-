@@ -53,7 +53,7 @@ export interface TranscriptSegment {
 }
 
 export interface Transcript {
-  source: "whisper" | "youtube" | "deepgram";
+  source: "whisper" | "youtube" | "deepgram" | "manual";
   language: string;
   segments: TranscriptSegment[];
   fullText: string;

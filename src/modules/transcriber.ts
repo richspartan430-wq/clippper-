@@ -3,6 +3,7 @@ import { secondsToSrtTimestamp } from "../utils/ffmpeg";
 import type { Config } from "../config";
 import type { TranscriptSegment, Transcript, VideoMetadata } from "../pipeline/types";
 import { join } from "path";
+import { ensureDir } from "../utils/fs";
 
 const log = createLogger("transcriber");
 
@@ -107,4 +108,37 @@ print(json.dumps(segments))
     });
     await Bun.write(outputPath, lines.join("\n"));
   }
+  /**
+   * Load a manual SRT file and convert it to a Transcript object.
+   * Allows users to provide pre‑generated subtitles, skipping transcription.
+   */
+  async loadSrt(srtPath: string, outputDir: string): Promise<Transcript> {
+    ensureDir(outputDir);
+    const srtContent = await Bun.file(srtPath).text();
+    const blocks = srtContent.trim().split(/\n\s*\n/);
+    const segments: TranscriptSegment[] = [];
+    const timeToSeconds = (ts: string): number => {
+      // Format: HH:MM:SS,mmm
+      const [hms, ms] = ts.split(',');
+      const [h, m, s] = hms.split(':').map(Number);
+      return h * 3600 + m * 60 + s + Number(ms) / 1000;
+    };
+    for (const block of blocks) {
+      const lines = block.split(/\n/).filter(l => l.trim().length > 0);
+      if (lines.length >= 3) {
+        const timeRange = lines[1].trim();
+        const [startStr, endStr] = timeRange.split(/\s*-->\s*/);
+        const start = timeToSeconds(startStr);
+        const end = timeToSeconds(endStr);
+        const text = lines.slice(2).join(' ');
+        const duration = end - start;
+        segments.push({ text, start, duration, end });
+      }
+    }
+    const fullText = segments.map(s => s.text).join(' ');
+    const destPath = join(outputDir, 'manual.srt');
+    await Bun.write(destPath, srtContent);
+    return { source: 'manual', language: 'en', segments, fullText, srtPath: destPath };
+  }
 }
+
